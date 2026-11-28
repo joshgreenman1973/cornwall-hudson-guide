@@ -1,5 +1,5 @@
 /* ============================================================
-   3D map: the 20 miles around the house.
+   3D map: up to 50 miles around the house (5, 10, 20 or 50).
    MapLibre GL + USGS-derived terrain tiles + OpenFreeMap (OSM)
    vector tiles + the guide's own listings from data.js.
    ============================================================ */
@@ -8,7 +8,7 @@
 
   // Center of the house's two FEMA USA Structures footprints (area-weighted); ground ~820 ft per USGS EPQS.
   var HOME = { lat: 41.420006, lon: -74.016329 };
-  var RADIUS_MI = 20;
+  var RADIUS_MAX = 50, RADIUS_MI = 50;   // the circle can be set to 5, 10, 20 or 50 miles
   var TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
   var FONT = ['Noto Sans Regular'];
   var FONT_B = ['Noto Sans Bold'];
@@ -85,16 +85,21 @@
   Object.keys(CATS).forEach(function (k) {
     (D[k] || []).forEach(function (p) {
       if (!p || p.lat == null || p.lon == null) return;
-      if (miles(p.lat, p.lon) > RADIUS_MI) return;
-      places.push({ p: p, cat: k });
+      var m = miles(p.lat, p.lon);
+      if (m > RADIUS_MAX) return;
+      places.push({ p: p, cat: k, mi: m });
     });
   });
   var counts = {};
-  places.forEach(function (x) { counts[x.cat] = (counts[x.cat] || 0) + 1; });
+  function countPlaces() {
+    counts = {};
+    places.forEach(function (x) { if (x.mi <= RADIUS_MI) counts[x.cat] = (counts[x.cat] || 0) + 1; });
+  }
+  countPlaces();
   var placesGeo = {
     type: 'FeatureCollection',
     features: places.map(function (x, i) {
-      return { type: 'Feature', id: i, properties: { i: i, name: x.p.name, cat: x.cat, color: CATS[x.cat].color },
+      return { type: 'Feature', id: i, properties: { i: i, name: x.p.name, cat: x.cat, color: CATS[x.cat].color, mi: x.mi },
         geometry: { type: 'Point', coordinates: [x.p.lon, x.p.lat] } };
     })
   };
@@ -103,27 +108,77 @@
     'The guide’s ' + places.length + ' places inside the circle are pinned and colored by section. ' +
     'Drag sideways to spin the view all the way around and up or down to tilt it; switch to \u201cMoves it\u201d to slide the map instead. Scroll or pinch to zoom. Click anywhere for its elevation, or to stand there and look around.';
 
-  // ---------- rings + mask ----------
-  var RINGS = [5, 10, 15, 20];
-  var ringsGeo = { type: 'FeatureCollection', features: RINGS.map(function (mi) {
-    return { type: 'Feature', properties: { mi: mi }, geometry: { type: 'LineString', coordinates: ring(mi) } };
-  }) };
-  var ringLabels = { type: 'FeatureCollection', features: [] };
-  RINGS.forEach(function (mi) {
-    [0, 90, 180, 270].forEach(function (b) {
-      ringLabels.features.push({ type: 'Feature', properties: { t: mi + ' mi' }, geometry: { type: 'Point', coordinates: destination(HOME.lat, HOME.lon, b, mi) } });
+  // ---------- rings + mask (rebuilt when the radius changes) ----------
+  var RING_SETS = { 5: [1, 2, 3, 4, 5], 10: [2, 4, 6, 8, 10], 20: [5, 10, 15, 20], 50: [10, 20, 30, 40, 50] };
+  function fc(features) { return { type: 'FeatureCollection', features: features }; }
+  function ringsFor(R) {
+    return fc(RING_SETS[R].map(function (mi) {
+      return { type: 'Feature', properties: { mi: mi, outer: mi === R }, geometry: { type: 'LineString', coordinates: ring(mi) } };
+    }));
+  }
+  function ringLabelsFor(R) {
+    var f = [];
+    RING_SETS[R].forEach(function (mi) {
+      [0, 90, 180, 270].forEach(function (b) {
+        f.push({ type: 'Feature', properties: { t: mi + ' mi' }, geometry: { type: 'Point', coordinates: destination(HOME.lat, HOME.lon, b, mi) } });
+      });
     });
-  });
-  // Big N/E/S/W letters on the ground just outside the 20-mile ring
-  var cardinals = { type: 'FeatureCollection', features: [['N', 0], ['E', 90], ['S', 180], ['W', 270]].map(function (c) {
-    return { type: 'Feature', properties: { t: c[0] }, geometry: { type: 'Point', coordinates: destination(HOME.lat, HOME.lon, c[1], RADIUS_MI + 1.6) } };
-  }) };
-  var outer = ring(RADIUS_MI);
-  var maskGeo = { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [
-    [[-80, 36], [-68, 36], [-68, 46], [-80, 46], [-80, 36]],
-    outer.slice().reverse()
-  ] } };
-  var nE = destination(HOME.lat, HOME.lon, 45, RADIUS_MI * 1.6), sW = destination(HOME.lat, HOME.lon, 225, RADIUS_MI * 1.6);
+    return fc(f);
+  }
+  // Big N/E/S/W letters on the ground just outside the circle
+  function cardinalsFor(R) {
+    return fc([['N', 0], ['E', 90], ['S', 180], ['W', 270]].map(function (c) {
+      return { type: 'Feature', properties: { t: c[0] }, geometry: { type: 'Point', coordinates: destination(HOME.lat, HOME.lon, c[1], R * 1.08) } };
+    }));
+  }
+  function maskFor(R) {
+    return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [
+      [[-80, 36], [-68, 36], [-68, 46], [-80, 46], [-80, 36]],
+      ring(R).slice().reverse()
+    ] } };
+  }
+  function insideFor(R) { return ['within', { type: 'Polygon', coordinates: [ring(R)] }]; }
+  var sW, nE;
+  function setBounds(R) {
+    var b = Math.max(R, 20) * 1.9;
+    nE = destination(HOME.lat, HOME.lon, 45, b); sW = destination(HOME.lat, HOME.lon, 225, b);
+  }
+  setBounds(RADIUS_MI);
+
+  // ---------- towns and landmarks in every direction ----------
+  // [name, lat, lon, tier]. Coordinates checked against OpenStreetMap (Nominatim), November 2026; the house-to-place
+  // bearings and distances are computed. Tier 1 wins when labels collide. Places outside the circle get a pointer at
+  // its edge; in the standing view every one is hung over the skyline at its compass bearing from the spot.
+  var FAR = [
+    ['New York City', 40.7484, -73.9857, 1], ['One World Trade Center', 40.713, -74.0132, 2], ['George Washington Bridge', 40.8517, -73.9527, 2],
+    ['Yonkers', 40.9312, -73.8987, 1], ['White Plains', 41.034, -73.7629, 1], ['Nyack', 41.0911, -73.9197, 2],
+    ['Tappan Zee (Cuomo) Bridge', 41.0706, -73.8732, 2], ['Newark', 40.7357, -74.1724, 1], ['Paterson', 40.9168, -74.1718, 1],
+    ['Morristown', 40.797, -74.481, 2], ['JFK Airport', 40.6429, -73.7794, 2], ['Sandy Hook', 40.4617, -74.002, 2],
+    ['Philadelphia', 39.9527, -75.1635, 1], ['Stamford', 41.0534, -73.5387, 1], ['Bridgeport', 41.1793, -73.1888, 1],
+    ['New Haven', 41.3082, -72.9251, 1], ['Danbury', 41.3948, -73.454, 1], ['Hartford', 41.7662, -72.6733, 1],
+    ['Boston', 42.3588, -71.0578, 1], ['Mount Greylock', 42.6373, -73.166, 2], ['Great Barrington', 42.1939, -73.3628, 2],
+    ['Poughkeepsie', 41.7066, -73.9284, 1], ['Kingston', 41.9288, -74.0024, 1], ['Albany', 42.6512, -73.755, 1],
+    ['Mohonk Mountain House', 41.7685, -74.1557, 2], ['Slide Mountain', 41.9992, -74.3859, 1], ['Hunter Mountain', 42.1779, -74.2304, 2],
+    ['Monticello', 41.6556, -74.6893, 2], ['Middletown', 41.4501, -74.4165, 1], ['Port Jervis', 41.3751, -74.6927, 2],
+    ['High Point Monument', 41.321, -74.6616, 2], ['Delaware Water Gap', 40.9845, -75.144, 2], ['Scranton', 41.4087, -75.6621, 1],
+    ['Trenton', 40.2203, -74.7659, 1], ['Allentown', 40.6023, -75.4716, 1], ['Springfield', 42.1019, -72.5887, 1],
+    ['Hudson', 42.2529, -73.791, 2], ['Binghamton', 42.0987, -75.9125, 1], ['Waterbury', 41.5541, -73.0436, 2],
+    ['Huntington', 40.8682, -73.4257, 2], ['Atlantic City', 39.3643, -74.4229, 1], ['Cooperstown', 42.7006, -74.9243, 2],
+    ['Oneonta', 42.4535, -75.063, 2], ['Wilkes-Barre', 41.2465, -75.8817, 1], ['Port Jefferson', 40.9465, -73.0691, 2]
+  ];
+  function farFor(R) {
+    var f = [];
+    FAR.forEach(function (p) {
+      var m = miles(p[1], p[2]);
+      if (m <= R * 1.04) return;
+      var b = bearingFromHome(p[1], p[2]);
+      f.push({ type: 'Feature', properties: { k: 'spoke' }, geometry: { type: 'LineString',
+        coordinates: [destination(HOME.lat, HOME.lon, b, R), destination(HOME.lat, HOME.lon, b, R * 1.16)] } });
+      f.push({ type: 'Feature', properties: { k: 'label', name: p[0], mi: Math.round(m), tier: p[3] },
+        geometry: { type: 'Point', coordinates: destination(HOME.lat, HOME.lon, b, R * 1.24) } });
+    });
+    return fc(f);
+  }
 
   // ---------- contours (computed in the browser from the same terrain tiles) ----------
   var dem = new mlcontour.DemSource({ url: TERRARIUM, encoding: 'terrarium', maxzoom: 13, worker: true });
@@ -134,8 +189,8 @@
     elevationKey: 'ele', levelKey: 'level', contourLayer: 'contours'
   });
 
-  // Only label what's inside the 20-mile circle (points only; 'within' takes a polygon).
-  var INSIDE = ['within', { type: 'Polygon', coordinates: [outer] }];
+  // Only label what's inside the circle (points only; 'within' takes a polygon).
+  var INSIDE = insideFor(RADIUS_MI);
   var MAJOR = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'];
   var style = {
     version: 8,
@@ -153,10 +208,11 @@
       lidar: { type: 'raster', tileSize: 256, minzoom: 11, maxzoom: 17,
         tiles: ['https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png&renderingRule=%7B%22rasterFunction%22%3A%22Hillshade%20Multidirectional%22%7D&f=image'],
         attribution: 'LiDAR: USGS 3D Elevation Program' },
-      rings: { type: 'geojson', data: ringsGeo },
-      ringLabels: { type: 'geojson', data: ringLabels },
-      cardinals: { type: 'geojson', data: cardinals },
-      mask: { type: 'geojson', data: maskGeo },
+      rings: { type: 'geojson', data: ringsFor(RADIUS_MI) },
+      ringLabels: { type: 'geojson', data: ringLabelsFor(RADIUS_MI) },
+      cardinals: { type: 'geojson', data: cardinalsFor(RADIUS_MI) },
+      mask: { type: 'geojson', data: maskFor(RADIUS_MI) },
+      far: { type: 'geojson', data: farFor(RADIUS_MI) },
       places: { type: 'geojson', data: placesGeo }
     },
     sky: {
@@ -214,14 +270,21 @@
           'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 12.5, 0, 13.5, 0.92] } },
       { id: 'mask', type: 'fill', source: 'mask', paint: { 'fill-color': '#000000', 'fill-opacity': 0.5 } },
       { id: 'rings', type: 'line', source: 'rings',
-        paint: { 'line-color': '#f2f3ef', 'line-opacity': ['case', ['==', ['get', 'mi'], 20], 0.85, 0.4],
-          'line-width': ['case', ['==', ['get', 'mi'], 20], 1.6, 1], 'line-dasharray': [3, 3] } },
+        paint: { 'line-color': '#f2f3ef', 'line-opacity': ['case', ['get', 'outer'], 0.85, 0.4],
+          'line-width': ['case', ['get', 'outer'], 1.6, 1], 'line-dasharray': [3, 3] } },
       { id: 'ring-labels', type: 'symbol', source: 'ringLabels',
         layout: { 'text-field': ['get', 't'], 'text-font': FONT_B, 'text-size': 12, 'text-allow-overlap': false },
         paint: { 'text-color': '#f2f3ef', 'text-halo-color': '#111311', 'text-halo-width': 1.6 } },
       { id: 'cardinals', type: 'symbol', source: 'cardinals',
         layout: { 'text-field': ['get', 't'], 'text-font': FONT_B, 'text-size': 40, 'text-allow-overlap': true, 'text-ignore-placement': true },
         paint: { 'text-color': ['case', ['==', ['get', 't'], 'N'], '#ff6a45', '#f2f3ef'], 'text-halo-color': '#111311', 'text-halo-width': 2.5 } },
+      { id: 'far-spoke', type: 'line', source: 'far', filter: ['==', ['get', 'k'], 'spoke'],
+        paint: { 'line-color': '#e9d8a6', 'line-opacity': 0.75, 'line-width': 1.4 } },
+      { id: 'far-label', type: 'symbol', source: 'far', filter: ['==', ['get', 'k'], 'label'],
+        layout: { 'text-field': ['format', ['get', 'name'], { 'text-font': ['literal', FONT_B] }, '\n', {},
+            ['concat', ['to-string', ['get', 'mi']], ' mi'], { 'font-scale': 0.85 }],
+          'text-font': FONT, 'text-size': 12, 'text-max-width': 9, 'symbol-sort-key': ['+', ['*', ['get', 'tier'], 1000], ['get', 'mi']] },
+        paint: { 'text-color': '#e9d8a6', 'text-halo-color': '#111311', 'text-halo-width': 1.6 } },
       { id: 'water-name', type: 'symbol', source: 'ofm', 'source-layer': 'water_name',
         layout: { 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 12.5, 'text-letter-spacing': 0.05 },
         paint: { 'text-color': '#8fb0ff', 'text-halo-color': '#111311', 'text-halo-width': 1.2 } },
@@ -272,14 +335,14 @@
     house: { center: [HOME.lon, HOME.lat], zoom: 15.3, pitch: 62, bearing: 20 },
     north: { center: [-73.99, 41.47], zoom: 11.9, pitch: 74, bearing: 12 },
     south: { center: [-73.975, 41.405], zoom: 12.1, pitch: 74, bearing: 168 },
-    all:   { center: [HOME.lon, HOME.lat - 0.04], zoom: 9.35, pitch: 45, bearing: 0 }
+    all:   { center: [HOME.lon, HOME.lat - 0.1], zoom: 8.03, pitch: 45, bearing: 0 }
   };
 
   var map;
   try {
     map = new maplibregl.Map({
       container: 'map', style: style, center: VIEWS.start.center, zoom: VIEWS.start.zoom,
-      pitch: VIEWS.start.pitch, bearing: VIEWS.start.bearing, maxPitch: 82, minZoom: 8.5, maxZoom: 18,
+      pitch: VIEWS.start.pitch, bearing: VIEWS.start.bearing, maxPitch: 82, minZoom: 7, maxZoom: 18,
       maxBounds: [sW, nE], attributionControl: { compact: true,
         customAttribution: '<a href="https://openfreemap.org">OpenFreeMap</a> <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a>' }
     });
@@ -648,8 +711,8 @@
   function skylineAngle(a) {
     if (skyCache[a] != null) return skyCache[a];
     var A = vp.ground + eyeFt / 3.28084, best = -Math.PI / 2, L = 20;
-    while (L < 40000) {
-      var q = metersAhead(vp.lat, vp.lng, a, L), z = map.queryTerrainElevation(q);
+    while (L < 85000) {
+      var q = metersAhead(vp.lat, vp.lng, a, L), z = terrainAt(q);
       if (z != null) { var ang = Math.atan2(z - A, L); if (ang > best) best = ang; }
       L *= 1.05;
     }
@@ -672,6 +735,48 @@
       el.style.display = ''; el.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
     });
   }
+  // Towns and landmarks hung over the skyline at their bearing from the spot, stacked in up to four rows
+  // when they crowd; tier-1 places claim rows first, then nearer places.
+  var farEls = FAR.map(function (f) {
+    var el = document.createElement('div');
+    el.className = 'fl' + (f[3] === 1 ? ' major' : '');
+    el.innerHTML = '<div class="ft"><b>' + esc(f[0]) + '</b> <small></small></div>';
+    sky.appendChild(el);
+    return { f: f, el: el, ft: el.firstChild, dist: el.querySelector('.ft small'), w: 0, txt: '' };
+  });
+  function syncFar(w, h) {
+    var t = Math.tan(vp.fov * toR / 2), e0 = (90 - vp.pitch) * toR, ce = Math.cos(e0), sn = Math.sin(e0), show = [];
+    farEls.forEach(function (o) {
+      var f = o.f, m = milesBetween(vp.lat, vp.lng, f[1], f[2]);
+      o.el.style.display = 'none';
+      if (m < 1.5) return;
+      var b = bearingBetween(vp.lat, vp.lng, f[1], f[2]);
+      var d = ((b - vp.bearing + 540) % 360 - 180) * toR;
+      if (Math.abs(d) > 1.3) return;
+      var al = skylineAngle(Math.round(b) % 360);
+      var F = Math.cos(al) * Math.cos(d), R = Math.cos(al) * Math.sin(d), U = Math.sin(al);
+      var zf = F * ce - U * sn, yc = F * sn + U * ce;
+      if (zf <= 0.05) return;
+      var x = w / 2 + R / zf * (h / 2) / t, y = h / 2 - yc / zf * (h / 2) / t;
+      if (x < 0 || x > w || y < 60 || y > h) return;
+      o.x = x; o.y = y; o.m = m; show.push(o);
+    });
+    show.sort(function (a, b) { return a.f[3] - b.f[3] || a.m - b.m; });
+    var rows = [[], [], [], []];
+    show.forEach(function (o) {
+      var txt = (o.m < 10 ? o.m.toFixed(1) : Math.round(o.m)) + ' mi';
+      if (txt !== o.txt) { o.dist.textContent = txt; o.txt = txt; o.w = 0; }
+      o.el.style.display = '';
+      if (!o.w) o.w = o.ft.offsetWidth + 12;
+      var lo = o.x - o.w / 2, hi = o.x + o.w / 2, r = 0;
+      for (; r < 4; r++) {
+        if (rows[r].every(function (p) { return hi < p[0] || lo > p[1]; })) { rows[r].push([lo, hi]); break; }
+      }
+      if (r === 4 || o.y - 44 - r * 19 < 20) { o.el.style.display = 'none'; return; }
+      o.el.style.transform = 'translate(' + o.x.toFixed(1) + 'px,' + o.y.toFixed(1) + 'px)';
+      o.el.style.setProperty('--h', (44 + r * 19) + 'px');
+    });
+  }
   function compassText(b) {
     b = ((b % 360) + 360) % 360;
     var deg = Math.round(b) % 360;
@@ -690,7 +795,7 @@
       var x = w / 2 + Math.tan(d) / Math.tan(halfH) * w / 2;
       el.style.display = ''; el.style.left = x + 'px';
     });
-    syncSky(w, h);
+    syncSky(w, h); syncFar(w, h);
     var down = 90 - vp.pitch;
     heading.innerHTML = '<b>' + compassText(vp.bearing) + '</b><span>' +
       (down < 0.5 ? 'looking level' : 'looking ' + Math.round(down) + '° down') + ' · ' + Math.round(vp.fov) + '° lens</span>';
@@ -757,6 +862,8 @@
     return best;
   }
   // MapLibre's own camera-from-position helper crashes at these angles (5.24), so place the camera by hand.
+  // MapLibre can throw on a far sample whose terrain tile is half loaded; treat that as no data.
+  function terrainAt(q) { try { return map.queryTerrainElevation(q); } catch (e) { return null; } }
   function metersAhead(lat, lng, brg, m) { var c = destination(lat, lng, brg, m / 1609.344); return { lng: c[0], lat: c[1] }; }
   function vpApply() {
     // Aim at a point in the air 200 m out along the line of sight. With the aim point's height set by
@@ -797,9 +904,9 @@
       var fwd = Math.cos(e0) - v * Math.sin(e0), up = -Math.sin(e0) - v * Math.cos(e0);
       var brg = vp.bearing + Math.atan2(u, fwd) / toR, slope = up / Math.hypot(fwd, u);
       var A = vp.ground + eyeFt / 3.28084, L = 0, step = 5, hit = null;
-      while (L < 60000) {
+      while (L < 85000) {
         L += step; step = Math.min(step * 1.08, 400);
-        var q = metersAhead(vp.lat, vp.lng, brg, L), z = map.queryTerrainElevation(q);
+        var q = metersAhead(vp.lat, vp.lng, brg, L), z = terrainAt(q);
         if (z == null) z = 0;
         if (z >= A + slope * L) { hit = { q: q, z: z, L: L }; break; }
       }
@@ -840,6 +947,7 @@
       if (map.setCenterClampedToGround) map.setCenterClampedToGround(false);
       ['osm-poi', 'peak-dot', 'places'].forEach(function (id) { if (map.getLayer(id)) map.setPaintProperty(id, 'circle-pitch-scale', 'viewport'); });
       map.setLayoutProperty('mask', 'visibility', 'none');
+      ['far-spoke', 'far-label'].forEach(function (id) { map.setLayoutProperty(id, 'visibility', 'none'); });
       map.setLayoutProperty('buildings', 'visibility', 'none');   // placeholder heights would wall off the view
       document.body.classList.add('standing');
     }
@@ -863,6 +971,7 @@
     ['osm-poi', 'peak-dot', 'places'].forEach(function (id) { if (map.getLayer(id)) map.setPaintProperty(id, 'circle-pitch-scale', 'map'); });
     setExag(saved.exag);
     map.setLayoutProperty('mask', 'visibility', layerOn('rings') ? 'visible' : 'none');
+    ['far-spoke', 'far-label'].forEach(function (id) { map.setLayoutProperty(id, 'visibility', layerOn('far') ? 'visible' : 'none'); });
     map.setLayoutProperty('buildings', 'visibility', layerOn('buildings') ? 'visible' : 'none');
     map.setMaxPitch(82); map.setMaxZoom(18);
     if (restoreView) map.jumpTo({ center: saved.center, zoom: saved.zoom, pitch: saved.pitch, bearing: saved.bearing });
@@ -894,6 +1003,7 @@
     { k: 'parks', label: 'Parks and preserves', ids: ['park', 'park-line'], color: '#3fd68f', on: true },
     { k: 'roads', label: 'Roads and rail', ids: ['road-minor', 'road-major', 'rail', 'road-name'], color: '#a9ada5', on: true },
     { k: 'rings', label: 'Mile rings', ids: ['rings', 'ring-labels', 'mask'], color: '#f2f3ef', on: true },
+    { k: 'far', label: 'Pointers to towns past the edge', ids: ['far-spoke', 'far-label'], color: '#e9d8a6', on: true },
     { k: 'poi', label: 'Other OpenStreetMap places (zoom in)', ids: ['osm-poi', 'osm-poi-label'], color: '#a2a8a1', on: true }
   ];
   function layerOn(k) { return LAYERS.some(function (L) { return L.k === k && L.on; }); }
@@ -918,7 +1028,7 @@
   Object.keys(CATS).forEach(function (k) { visible[k] = !!counts[k]; });
   function applyCats() {
     var keep = Object.keys(visible).filter(function (k) { return visible[k]; });
-    var f = ['in', ['get', 'cat'], ['literal', keep]];
+    var f = ['all', ['in', ['get', 'cat'], ['literal', keep]], ['<=', ['get', 'mi'], RADIUS_MI]];
     map.setFilter('places', f); map.setFilter('places-label', f);
   }
   var catsEl = document.getElementById('cats');
@@ -945,6 +1055,43 @@
     applyCats(); syncAll();
   });
 
+  // ---------- radius ----------
+  // High points checked against the zoom-12 terrain tiles (Nov. 2026); Slide Mountain's published height is 4,180 ft.
+  var RADIUS_TEXT = {
+    5:  { word: 'Five', find: 'Within 5 miles the land runs from the Hudson at sea level to about 1,530 feet on the shoulder of Schunemunk Mountain, at the circle\u2019s west-southwest edge.' },
+    10: { word: 'Ten', find: 'Within 10 miles the land runs from the Hudson at sea level to about 1,670 feet on Schunemunk Mountain, six miles to the west-southwest.' },
+    20: { word: 'Twenty', find: 'Within 20 miles the land runs from the Hudson at sea level to about 1,670 feet on Schunemunk Mountain, six miles to the west-southwest.' },
+    50: { word: 'Fifty', find: 'Within 50 miles the land runs from sea level on the Hudson and Long Island Sound to about 4,180 feet on Slide Mountain, the highest of the Catskills, 44 miles to the north-northwest.' }
+  };
+  var radiusEl = document.getElementById('radius');
+  function setRadius(R) {
+    RADIUS_MI = R; INSIDE = insideFor(R);
+    map.getSource('rings').setData(ringsFor(R));
+    map.getSource('ringLabels').setData(ringLabelsFor(R));
+    map.getSource('cardinals').setData(cardinalsFor(R));
+    map.getSource('mask').setData(maskFor(R));
+    map.getSource('far').setData(farFor(R));
+    ['peak-dot', 'peak-label', 'place-small', 'place-town'].forEach(function (id) {
+      var f = map.getFilter(id); f[f.length - 1] = INSIDE; map.setFilter(id, f);
+    });
+    countPlaces(); applyCats();
+    catsEl.querySelectorAll('.tog').forEach(function (b) { b.querySelector('.lc').textContent = counts[b.getAttribute('data-cat')] || 0; });
+    setBounds(R); if (!vp) map.setMaxBounds([sW, nE]);
+    VIEWS.all.zoom = 9.05 - Math.log2(R / 20); VIEWS.all.center = [HOME.lon, HOME.lat - 0.002 * R];
+    var T = RADIUS_TEXT[R], n = places.filter(function (x) { return x.mi <= R; }).length;
+    document.getElementById('h1').textContent = T.word + ' miles around the house';
+    document.title = T.word + ' miles around the house, in 3D \u2014 The Cornwall-on-Hudson Guide';
+    document.getElementById('finding').textContent = 'The house sits at about 800 feet on the flank of Storm King. ' + T.find;
+    document.getElementById('allView').textContent = 'All ' + R + ' miles';
+    document.getElementById('lede').textContent = document.getElementById('lede').textContent.replace(/The guide\u2019s \d+ places/, 'The guide\u2019s ' + n + ' places');
+    radiusEl.querySelectorAll('[data-r]').forEach(function (b) { b.classList.toggle('on', +b.getAttribute('data-r') === R); });
+  }
+  radiusEl.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-r]');
+    if (b) setRadius(+b.getAttribute('data-r'));
+  });
+  map.on('load', function () { setRadius(RADIUS_MI); });
+
   // ---------- search ----------
   var q = document.getElementById('q'), results = document.getElementById('results');
   q.addEventListener('input', function () {
@@ -960,6 +1107,7 @@
         b.innerHTML = esc(o.x.p.name) + '<br><small>' + esc(CATS[o.x.cat].label) + ' · ' + esc(where(o.x.p.lat, o.x.p.lon)) + '</small>';
         b.addEventListener('click', function () {
           stopSpin(); leaveSpot(false);
+          if (o.x.mi > RADIUS_MI) setRadius([5, 10, 20, 50].filter(function (r) { return r >= o.x.mi; })[0] || 50);
           if (!visible[o.x.cat]) { visible[o.x.cat] = true; catsEl.querySelector('[data-cat="' + o.x.cat + '"]').classList.add('on'); applyCats(); syncAll(); }
           flyGround({ center: [o.x.p.lon, o.x.p.lat], zoom: 15, pitch: 60, duration: 2600, essential: true });
           map.once('moveend', function () { placePopup(o.i); });

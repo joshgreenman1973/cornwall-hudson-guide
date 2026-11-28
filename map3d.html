@@ -4,13 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#111311" />
-  <meta name="description" content="A 3D map of the 20 miles around the house in Cornwall-on-Hudson: terrain, contour lines, buildings, peaks, trails and every place in the guide." />
+  <meta name="description" content="A 3D map of up to 50 miles around the house in Cornwall-on-Hudson: terrain, contour lines, buildings, peaks, trails and every place in the guide." />
   <link rel="icon" href="./icons/icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Gloock&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css" />
-  <title>Twenty miles around the house, in 3D — The Cornwall-on-Hudson Guide</title>
+  <title>Fifty miles around the house, in 3D — The Cornwall-on-Hudson Guide</title>
   <style>
     :root {
       --bg:#111311; --bg2:#1b1e1b; --fg:#f2f3ef; --fg2:#a2a8a1; --line:#3a3f3a; --line2:#262a26;
@@ -163,6 +163,12 @@
     .sky span.sl.ic i { font-size: 13px; color: var(--fg2); }
     .sky span.sl.north { background: var(--accent); }
     .sky span.sl.north i { color: var(--accent); }
+    .sky .fl { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+    .sky .fl::before { content: ''; position: absolute; left: 0; bottom: 0; height: var(--h, 44px); border-left: 1px dotted rgba(233,216,166,.7); }
+    .sky .fl .ft { position: absolute; left: 0; bottom: var(--h, 44px); transform: translateX(-50%); white-space: nowrap; padding-bottom: 2px;
+      font-size: 11.5px; color: #e9d8a6; text-shadow: 0 0 4px #111311, 0 0 8px #111311; }
+    .sky .fl.major .ft { font-size: 13px; }
+    .sky .fl .ft small { color: var(--fg2); font-size: 11px; font-variant-numeric: tabular-nums; }
     .standing .maplibregl-ctrl-top-right, .standing .maplibregl-ctrl-scale, .standing .house { display: none; }
 
     .tip { position: fixed; z-index: 7; pointer-events: none; max-width: 280px; background: rgba(17,19,17,.95); border: 1px solid var(--line);
@@ -197,17 +203,25 @@
   <aside class="panel collapsed" id="panel">
     <button class="panel-toggle" id="panelToggle" type="button">More</button>
     <div class="top"><a href="./">← The Cornwall-on-Hudson Guide</a><a href="map.html">Flat map</a></div>
-    <h1>Twenty miles around the house</h1>
-    <p class="finding">The house sits at about 800 feet on the flank of Storm King. Within 20 miles the land runs from the Hudson at sea level to about 1,670 feet on Schunemunk Mountain, six miles to the southwest.</p>
+    <h1 id="h1">Fifty miles around the house</h1>
+    <p class="finding" id="finding">The house sits at about 800 feet on the flank of Storm King. Within 50 miles the land runs from sea level on the Hudson and Long Island Sound to about 4,180 feet on Slide Mountain, the highest of the Catskills, 44 miles to the north-northwest.</p>
     <p class="lede" id="lede">Drag to move. Right-drag, or drag with two fingers, to tilt and turn. Click anywhere for its elevation.</p>
 
     <div class="grp">
-      <h2>Views</h2>
+      <h2>How far out</h2>
+      <div class="row" id="radius">
+        <button class="btn" data-r="5" type="button">5 mi</button>
+        <button class="btn" data-r="10" type="button">10 mi</button>
+        <button class="btn" data-r="20" type="button">20 mi</button>
+        <button class="btn on" data-r="50" type="button">50 mi</button>
+      </div>
+      <p class="note">Labels, pins and peaks show only inside the circle. Towns past the edge get a pointer at the rim.</p>
+      <h2 style="margin-top:12px">Views</h2>
       <div class="row" id="views">
         <button class="btn" data-view="house" type="button">The house</button>
         <button class="btn" data-view="north" type="button">Up the river</button>
         <button class="btn" data-view="south" type="button">Through the Highlands</button>
-        <button class="btn" data-view="all" type="button">All 20 miles</button>
+        <button class="btn" data-view="all" id="allView" type="button">All 50 miles</button>
         <button class="btn spin" id="spin" type="button">Circle</button>
       </div>
       <h2 style="margin-top:12px">Dragging the map</h2>
@@ -272,7 +286,7 @@
       <button class="btn" data-eye="400" type="button">400 ft</button>
       <button class="btn leave" id="vpLeave" type="button">Back to the map</button>
     </div>
-    <div class="vp-note">Drag to look around and up or down; scroll to widen or narrow the lens. True scale, bare ground: no trees or buildings.</div>
+    <div class="vp-note">Drag to look around and up or down; scroll to widen or narrow the lens. True scale, bare ground: no trees or buildings. Pale labels over the skyline mark towns and landmarks in that direction, near and far.</div>
   </div>
   <button class="rose" id="rose" type="button" title="Turn to face north" aria-label="Compass. Click to face north.">
     <svg id="roseDial" viewBox="-50 -50 100 100" aria-hidden="true">
@@ -300,6 +314,6 @@
   <script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
   <script src="https://unpkg.com/maplibre-contour@0.2.0/dist/index.min.js"></script>
   <script src="./data.js"></script>
-  <script src="./map3d.js?v=22"></script>
+  <script src="./map3d.js?v=23"></script>
 </body>
 </html>
